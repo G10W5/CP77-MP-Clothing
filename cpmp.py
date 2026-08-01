@@ -1199,7 +1199,6 @@ class PipelineWorker:
                             "resource": {"DepotPath": {"$type": "ResourcePath", "$storage": "string", "$value": f"{mod_base}\\{name}\\{mod_base}_{name}_mesh_entity.ent"}, "Flags": "Soft"}
                         }
                     ],
-                    "proxyMesh": {"DepotPath": {"$type": "ResourcePath", "$storage": "uint64", "$value": "0"}, "Flags": "Soft"},
                     "parentAppearance": {"$type": "CName", "$storage": "string", "$value": "None"},
                     "visualTags": {"$type": "redTagList", "tags": []}
                 }
@@ -1225,7 +1224,7 @@ class PipelineWorker:
                 STATE_MAP_APP = {
                     'lifted': {'mesh_ent_suffix': 'lifted', 'comp_suffix': ''},
                     'flat':   {'mesh_ent_suffix': 'flat',   'comp_suffix': '_flat'},
-                    'high':   {'mesh_ent_suffix': 'high',   'comp_suffix': '_high'},
+                    'heel':   {'mesh_ent_suffix': 'high',   'comp_suffix': '_high'},
                 }
                 handle_id = 0
                 for color in item_colors:
@@ -1248,7 +1247,6 @@ class PipelineWorker:
                             "inheritedVisualTags": {"$type": "redTagList", "tags": []},
                             "looseDependencies": [],
                             "name": {"$type": "CName", "$storage": "string", "$value": appear_name},
-                            "parametersBuffer": {"$type": "entEntityParametersBuffer", "parameterBuffers": []},
                             "partsMasks": [],
                             "partsOverrides": [
                                 {
@@ -1336,7 +1334,7 @@ class PipelineWorker:
                 STATE_MAP = {
                     'lifted': {'mesh_stem': 'lifted', 'comp_suffix': ''},
                     'flat':   {'mesh_stem': 'flat',   'comp_suffix': '_flat'},
-                    'high':   {'mesh_stem': 'heel',   'comp_suffix': '_high'},
+                    'heel':   {'mesh_stem': 'heel',   'comp_suffix': '_high'},
                 }
 
                 for state_name, info in STATE_MAP.items():
