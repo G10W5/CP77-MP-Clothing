@@ -40,6 +40,7 @@ from cpmp import (
     BODY_SUFFIX_CATALOG, BODY_TYPE_TOOLTIPS, DEFAULT_BODY_TOKENS, VERSION,
 )
 from cr2w_mesh import get_glb_material_names
+from body_refit import discover_body_references
 
 APP_ORG = "CPMP"
 APP_NAME = "CP77 Modding Pipeline"
@@ -507,8 +508,50 @@ class CPMPMainWindow(QMainWindow):
             grid.addWidget(cb, i // 3, i % 3)
             self.body_type_checks[token] = cb
         layout.addLayout(grid)
+
+        sep = QFrame()
+        sep.setFrameShape(QFrame.HLine)
+        sep.setStyleSheet("background:#28284a;")
+        layout.addWidget(sep)
+
+        self.auto_refit_check = QCheckBox("Auto-refit missing body variants (RBF)")
+        self.auto_refit_check.setToolTip(
+            "Automatically generate missing body variant GLBs (e.g. angel, eve, ebbprb)\n"
+            "by fitting a 3D Thin-Plate-Spline RBF deformation from reference naked body GLBs\n"
+            "(e.g. wb.glb -> angel.glb) while preserving weights, UVs, and GarmentSupport."
+        )
+        layout.addWidget(self.auto_refit_check)
+
+        ref_row = QHBoxLayout()
+        self.e_body_ref_dir = QLineEdit()
+        self.e_body_ref_dir.setPlaceholderText("Folder with body reference GLBs (wb.glb, angel.glb, ...)")
+        self.e_body_ref_dir.textChanged.connect(self._update_body_ref_status)
+        ref_row.addWidget(self.e_body_ref_dir, 1)
+        ref_btn = QPushButton("Browse")
+        ref_btn.clicked.connect(lambda: self._browse(self.e_body_ref_dir, 'dir'))
+        ref_row.addWidget(ref_btn)
+        layout.addLayout(ref_row)
+
+        self.lbl_body_refs = QLabel("No reference body folder selected")
+        self.lbl_body_refs.setProperty("role", "dim")
+        layout.addWidget(self.lbl_body_refs)
+
         layout.addStretch(1)
         return self._scrollable(w)
+
+    def _update_body_ref_status(self, text: str = ''):
+        ref_dir = (text or self.e_body_ref_dir.text()).strip()
+        if not ref_dir:
+            self.lbl_body_refs.setText("No reference body folder selected")
+            self.lbl_body_refs.setStyleSheet("color:#7a7a9e;")
+            return
+        found = discover_body_references(ref_dir, BODY_SUFFIX_CATALOG)
+        if found:
+            self.lbl_body_refs.setText(f"Detected refs: {', '.join(sorted(found.keys()))}")
+            self.lbl_body_refs.setStyleSheet("color:#00ff88;")
+        else:
+            self.lbl_body_refs.setText("No reference body GLBs found in folder")
+            self.lbl_body_refs.setStyleSheet("color:#ff9f1a;")
 
     def _build_cli_panel(self):
         w = QWidget()
@@ -650,7 +693,7 @@ class CPMPMainWindow(QMainWindow):
             (self.e_blender, 'blender_dir'), (self.e_output, 'output_dir'),
             (self.e_mod_base, 'mod_base_name'), (self.e_author, 'mod_author'),
             (self.e_display, 'display_prefix'), (self.e_colors, 'colors'),
-            (self.e_cli, 'wkit_cli'),
+            (self.e_cli, 'wkit_cli'), (self.e_body_ref_dir, 'body_ref_dir'),
         ]
         for edit, key in field_map:
             val = self.cfg.get(key)
@@ -661,6 +704,8 @@ class CPMPMainWindow(QMainWindow):
             checked = {t.strip().lower() for t in saved_body_types.split(',') if t.strip()}
             for token, cb in self.body_type_checks.items():
                 cb.setChecked(token in checked)
+        self.auto_refit_check.setChecked(bool(self.cfg.get('auto_refit')))
+        self._update_body_ref_status()
         self.auto_compile_check.setChecked(bool(self.cfg.get('auto_compile')))
 
     def _save_fields(self):
@@ -668,12 +713,13 @@ class CPMPMainWindow(QMainWindow):
             (self.e_blender, 'blender_dir'), (self.e_output, 'output_dir'),
             (self.e_mod_base, 'mod_base_name'), (self.e_author, 'mod_author'),
             (self.e_display, 'display_prefix'), (self.e_colors, 'colors'),
-            (self.e_cli, 'wkit_cli'),
+            (self.e_cli, 'wkit_cli'), (self.e_body_ref_dir, 'body_ref_dir'),
         ]
         for edit, key in field_map:
             self.cfg.set(key, edit.text().strip())
         checked_tokens = [t for t, cb in self.body_type_checks.items() if cb.isChecked()]
         self.cfg.set('body_types', ', '.join(checked_tokens))
+        self.cfg.set('auto_refit', self.auto_refit_check.isChecked())
         self.cfg.set('auto_compile', self.auto_compile_check.isChecked())
         self.cfg.save()
 
@@ -687,6 +733,8 @@ class CPMPMainWindow(QMainWindow):
             'display_prefix': self.e_display.text().strip(),
             'colors': self.e_colors.text().strip(),
             'body_types': ', '.join(checked_tokens) or DEFAULT_BODY_TOKENS,
+            'body_ref_dir': self.e_body_ref_dir.text().strip(),
+            'auto_refit': self.auto_refit_check.isChecked(),
             'cli_path': self.e_cli.text().strip(),
             'auto_compile': self.auto_compile_check.isChecked(),
         }
@@ -916,6 +964,8 @@ class CPMPMainWindow(QMainWindow):
                 auto_compile=fields['auto_compile'],
                 active_items=items,
                 body_suffixes_raw=fields['body_types'],
+                body_ref_dir=fields['body_ref_dir'],
+                auto_refit=fields['auto_refit'],
             )
 
         self._run_job(job)
@@ -979,6 +1029,8 @@ class CPMPMainWindow(QMainWindow):
                 auto_compile=fields['auto_compile'],
                 active_items=[single_item],
                 body_suffixes_raw=fields['body_types'],
+                body_ref_dir=fields['body_ref_dir'],
+                auto_refit=fields['auto_refit'],
             )
 
         self._run_job(job)

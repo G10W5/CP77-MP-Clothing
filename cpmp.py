@@ -33,6 +33,7 @@ from tkinter import filedialog, ttk
 
 from cr2w_mesh import import_glb_to_mesh, get_glb_material_names
 from make_icon_sheet import make_icon_sheet
+from body_refit import discover_body_references, auto_refit_missing_bodies
 
 try:
     from PIL import Image
@@ -460,6 +461,7 @@ class ConfigManager:
     FIELDS = [
         'blender_dir', 'output_dir', 'mod_base_name', 'mod_author',
         'display_prefix', 'colors', 'body_types', 'wkit_cli', 'auto_compile', 'geometry',
+        'body_ref_dir', 'auto_refit',
     ]
     DEFAULTS = {
         'blender_dir': '', 'output_dir': '', 'mod_base_name': 'gothic_set',
@@ -467,6 +469,7 @@ class ConfigManager:
         'colors': 'black, red, purple', 'body_types': DEFAULT_BODY_TOKENS,
         'wkit_cli': '', 'auto_compile': False,
         'geometry': '1400x900',
+        'body_ref_dir': '', 'auto_refit': False,
     }
 
     def __init__(self):
@@ -653,10 +656,12 @@ class PipelineWorker:
         return wkit
 
 
-    def sync_glbs(self, items: list[dict], wkit: Path, mod_base: str, body_suffixes: list = None):
+    def sync_glbs(self, items: list[dict], wkit: Path, mod_base: str, body_suffixes: list = None,
+                  auto_refit: bool = False):
         self.log("", 'info')
         self.log("━━━  SYNCING BLENDER GLB GEOMETRY  ━━━", 'header')
         body_suffixes = body_suffixes if body_suffixes is not None else BODY_SUFFIX_CATALOG
+        match_catalog = BODY_SUFFIX_CATALOG if auto_refit else body_suffixes
         for it in items:
             if not it.get('enabled', True):
                 continue
@@ -670,7 +675,7 @@ class PipelineWorker:
                 new_stem = None
                 foot_prefix = ''
 
-                for old_suf, new_suf in body_suffixes:
+                for old_suf, new_suf in match_catalog:
                     if stem.lower().endswith(old_suf):
                         rest = stem[:-len(old_suf)]
                         for fs in FOOT_STATE_MARKERS:
@@ -1863,7 +1868,8 @@ class PipelineWorker:
 
     def orchestrate_pipeline(self, blender_dir, output_dir, mod_base, author,
                              display_prefix, colors_raw, cli_path, auto_compile,
-                             active_items, body_suffixes_raw: str = DEFAULT_BODY_TOKENS):
+                             active_items, body_suffixes_raw: str = DEFAULT_BODY_TOKENS,
+                             body_ref_dir: str = '', auto_refit: bool = False):
         self.log("═══════════════════════════════════════════════════════", 'header')
         self.log(f"  CP77 MODDING PIPELINE MASTER v{VERSION}", 'header')
         self.log(f"  Execution Thread Initiated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}", 'info')
@@ -1894,7 +1900,32 @@ class PipelineWorker:
         # Step 2: Synchronize raw 3D meshes
         self._check_cancel()
         self._report_progress(1, TOTAL_STEPS)
-        self.sync_glbs(active_items, wkit, mod_base, body_suffixes)
+        self.sync_glbs(active_items, wkit, mod_base, body_suffixes, auto_refit=auto_refit)
+
+        # Step 2b: Auto-refit missing body variants via RBF surface deltas
+        if auto_refit and body_ref_dir:
+            self.log("", 'info')
+            self.log("━━━  AUTO-REFITTING BODY VARIANTS (RBF)  ━━━", 'header')
+            ref_bodies = discover_body_references(body_ref_dir, BODY_SUFFIX_CATALOG)
+            if not ref_bodies:
+                self.log(f"  ⚠  No reference body GLBs found in: {body_ref_dir}", 'warn')
+            else:
+                self.log(f"  🧬 Reference bodies: {', '.join(sorted(ref_bodies.keys()))}", 'info')
+                active_tokens = [tok for _, tok in body_suffixes]
+                rbf_cache = {}
+                for it in active_items:
+                    self._check_cancel()
+                    if not it.get('enabled', True) or not it.get('needs_body_variants', True):
+                        continue
+                    raw_mesh_dir = wkit / 'source' / 'raw' / mod_base / it['name'] / 'meshes'
+                    foot_states = None
+                    if it.get('has_foot_variants') or it.get('foot_states'):
+                        foot_states = list(it.get('foot_states') or ['flat', 'lifted', 'heel'])
+                    auto_refit_missing_bodies(
+                        raw_mesh_dir, it['name'], active_tokens, ref_bodies,
+                        source_body='wb', foot_states=foot_states,
+                        rbf_cache=rbf_cache, logger=self.log,
+                    )
 
         # Step 3: Synchronize raw material textures
         self._check_cancel()
