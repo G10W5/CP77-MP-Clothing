@@ -34,6 +34,12 @@ from tkinter import filedialog, ttk
 from cr2w_mesh import import_glb_to_mesh, get_glb_material_names
 from make_icon_sheet import make_icon_sheet
 from body_refit import discover_body_references, auto_refit_missing_bodies
+from cloth_physics import (
+    CLOTH_PHYSICS_PRESETS,
+    detect_glb_dangle_bones,
+    stage_cloth_physics_assets,
+    inject_dangle_physics_into_entity,
+)
 
 try:
     from PIL import Image
@@ -1294,6 +1300,23 @@ class PipelineWorker:
                 json.dump(app, f, indent=2)
 
             # 3. Assemble Mesh Entity
+            rig_depot, animgraph_depot = '', ''
+            if it.get('cloth_physics_enabled', False):
+                rig_depot, animgraph_depot = stage_cloth_physics_assets(it, out_dir, mod_base, logger=self.log)
+                if rig_depot and animgraph_depot:
+                    if it.get('glbs'):
+                        dangle_bones = detect_glb_dangle_bones(str(it['glbs'][0]))
+                        if dangle_bones:
+                            self.log(f"  🎀 Dangle bones detected in {it['glbs'][0].name}: {', '.join(dangle_bones[:8])}", 'info')
+                        else:
+                            self.log(f"  ⚠  Cloth physics enabled for '{name}', but no dangle bones detected in {it['glbs'][0].name}.", 'warn')
+                    self.log(f"  🎀 Physics assets: rig={rig_depot} | graph={animgraph_depot}", 'info')
+                else:
+                    self.log(
+                        f"  ⚠  Cloth physics enabled for '{name}' but missing .rig or .animgraph (supply local files or depot paths) — skipping physics injection.",
+                        'warn',
+                    )
+
             mesh_ent = copy.deepcopy(tpl_mesh_ent)
             mesh_appearance = "default" if is_foot_state else "*{variant}"
             GARMENT_TYPES = ('entGarmentSkinnedMeshComponent', 'entSkinnedMeshComponent')
@@ -1329,6 +1352,11 @@ class PipelineWorker:
                 mesh_depot = f"*{mod_base}\\{name}\\meshes\\{name}_{{body}}.mesh"
                 comp_base = f"{garment_prefix}_{name}_mesh" if garment_prefix else f"{name}_mesh"
                 _patch_components(mesh_ent['Data']['RootChunk'], comp_base, mesh_depot)
+                if rig_depot and animgraph_depot:
+                    inject_dangle_physics_into_entity(
+                        mesh_ent, mod_base, name, rig_depot, animgraph_depot,
+                        comp_base, anim_comp_name=f"{name}_physics",
+                    )
                 with open(out_dir / f"{mod_base}_{name}_mesh_entity.ent.json", 'w') as f:
                     json.dump(mesh_ent, f, indent=2)
             else:
@@ -1364,6 +1392,11 @@ class PipelineWorker:
                     mesh_depot = f"*{mod_base}\\{name}\\meshes\\{name}_{mesh_stem}_{{body}}.mesh"
                     comp_name = f"{garment_prefix}_{name}{comp_suffix}" if garment_prefix else f"{name}{comp_suffix}"
                     _patch_components(state_ent['Data']['RootChunk'], comp_name, mesh_depot)
+                    if rig_depot and animgraph_depot:
+                        inject_dangle_physics_into_entity(
+                            state_ent, mod_base, name, rig_depot, animgraph_depot,
+                            comp_name, anim_comp_name=f"{name}_{mesh_ent_suffix}_physics",
+                        )
 
                     out_name = f"{mod_base}_{name}_{mesh_ent_suffix}_mesh.ent.json"
                     with open(out_dir / out_name, 'w') as f:

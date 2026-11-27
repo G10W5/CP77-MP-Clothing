@@ -41,6 +41,7 @@ from cpmp import (
 )
 from cr2w_mesh import get_glb_material_names
 from body_refit import discover_body_references
+from cloth_physics import CLOTH_PHYSICS_PRESETS, detect_glb_dangle_bones
 
 APP_ORG = "CPMP"
 APP_NAME = "CP77 Modding Pipeline"
@@ -351,7 +352,87 @@ class ItemCard(QGroupBox):
         )
         form.addRow(self.disable_garment_support)
 
+        sep3 = QFrame()
+        sep3.setFrameShape(QFrame.HLine)
+        sep3.setStyleSheet("background:#28284a;")
+        form.addRow(sep3)
+
+        cloth_group = QGroupBox("Cloth / Dangle Physics")
+        cloth_form = QFormLayout()
+        cloth_form.setLabelAlignment(Qt.AlignRight)
+
+        self.cloth_physics_enabled = QCheckBox("Enable Dangle-Bone Cloth Physics")
+        self.cloth_physics_enabled.setChecked(item.get('cloth_physics_enabled', False))
+        self.cloth_physics_enabled.setToolTip(
+            "Inject an entAnimatedComponent (rig + animgraph) into this item's mesh entity\n"
+            "for secondary motion (skirts, straps, capes, ribbons) without crash-prone cloth_proxy."
+        )
+        cloth_form.addRow(self.cloth_physics_enabled)
+
+        self.cloth_physics_preset = QComboBox()
+        for pkey, pinfo in CLOTH_PHYSICS_PRESETS.items():
+            self.cloth_physics_preset.addItem(pinfo['label'], pkey)
+        pidx = self.cloth_physics_preset.findData(item.get('cloth_physics_preset', 'skirt_flow'))
+        self.cloth_physics_preset.setCurrentIndex(max(pidx, 0))
+        cloth_form.addRow("Preset:", self.cloth_physics_preset)
+
+        self.cloth_physics_rig = QLineEdit(item.get('cloth_physics_rig', ''))
+        self.cloth_physics_rig.setPlaceholderText("Local .rig/.rig.json path or game depot path (optional if in folder)")
+        rig_row = QHBoxLayout()
+        rig_row.addWidget(self.cloth_physics_rig, 1)
+        self.btn_browse_rig = QPushButton("Browse")
+        self.btn_browse_rig.clicked.connect(lambda: self._pick_physics_file(
+            self.cloth_physics_rig, "Select Rig File", "Rig Files (*.rig *.rig.json);;All Files (*)"
+        ))
+        rig_row.addWidget(self.btn_browse_rig)
+        rig_w = QWidget()
+        rig_w.setLayout(rig_row)
+        cloth_form.addRow("Rig:", rig_w)
+
+        self.cloth_physics_animgraph = QLineEdit(item.get('cloth_physics_animgraph', ''))
+        self.cloth_physics_animgraph.setPlaceholderText("Local .animgraph/.animgraph.json or depot path (optional if in folder)")
+        ag_row = QHBoxLayout()
+        ag_row.addWidget(self.cloth_physics_animgraph, 1)
+        self.btn_browse_ag = QPushButton("Browse")
+        self.btn_browse_ag.clicked.connect(lambda: self._pick_physics_file(
+            self.cloth_physics_animgraph, "Select AnimGraph File", "AnimGraph Files (*.animgraph *.animgraph.json);;All Files (*)"
+        ))
+        ag_row.addWidget(self.btn_browse_ag)
+        ag_w = QWidget()
+        ag_w.setLayout(ag_row)
+        cloth_form.addRow("AnimGraph:", ag_w)
+
+        dangle_bones = detect_glb_dangle_bones(str(item['glbs'][0])) if item.get('glbs') else []
+        if dangle_bones:
+            bones_txt = ", ".join(dangle_bones[:5])
+            if len(dangle_bones) > 5:
+                bones_txt += f" (+{len(dangle_bones) - 5} more)"
+            dangle_lbl = QLabel(f"Dangle bones: {bones_txt}")
+            dangle_lbl.setStyleSheet("color:#00ff88; font-size: 8pt;")
+        else:
+            dangle_lbl = QLabel("Dangle bones: none detected in GLB (requires donor rig + animgraph)")
+            dangle_lbl.setProperty("role", "dim")
+        cloth_form.addRow("", dangle_lbl)
+
+        def _sync_cloth_controls(checked: bool):
+            for ctrl in (
+                self.cloth_physics_preset, self.cloth_physics_rig, self.btn_browse_rig,
+                self.cloth_physics_animgraph, self.btn_browse_ag,
+            ):
+                ctrl.setEnabled(checked)
+
+        _sync_cloth_controls(self.cloth_physics_enabled.isChecked())
+        self.cloth_physics_enabled.toggled.connect(_sync_cloth_controls)
+
+        cloth_group.setLayout(cloth_form)
+        form.addRow(cloth_group)
+
         root.addLayout(form)
+
+    def _pick_physics_file(self, edit: QLineEdit, title: str, file_filter: str):
+        path, _ = QFileDialog.getOpenFileName(self, title, filter=file_filter)
+        if path:
+            edit.setText(path)
 
     def to_active_item(self) -> dict:
         it = self.item
@@ -383,6 +464,10 @@ class ItemCard(QGroupBox):
             'has_foot_variants': self.has_foot_variants.isChecked(),
             'apply_garment_support': self.apply_garment_support.isChecked(),
             'disable_garment_support': self.disable_garment_support.isChecked(),
+            'cloth_physics_enabled': self.cloth_physics_enabled.isChecked(),
+            'cloth_physics_preset': self.cloth_physics_preset.currentData(),
+            'cloth_physics_rig': self.cloth_physics_rig.text().strip(),
+            'cloth_physics_animgraph': self.cloth_physics_animgraph.text().strip(),
         }
 
 
