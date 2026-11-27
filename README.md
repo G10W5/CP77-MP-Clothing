@@ -23,6 +23,8 @@ A streamlined GUI tool to compile 3D model exports (GLB/GLTF) into fully functio
 - **Custom Icon Sheet Generation** - auto-slices source icon PNGs into inventory icons
 - **Multi-Material Support** - multiple texture sets per mesh (corset + ruffle, fishnet + skin, etc.)
 - **Body-Type Variants** - per-body meshes for ebb, eve, angel, rb, wb, etc.
+- **Auto Body Refit (RBF)** - automatically deform a base GLB (e.g., `wb`) to missing body shapes from reference body GLBs
+- **Cloth / Dangle-Bone Physics** - inject `entAnimatedComponent` with `.rig` + `.animgraph` presets for flowing skirts, coats, straps, and ribbons
 - **Progress Bar & Cancel** - real-time progress tracking with cancel support
 - **Per-Item Compile** - rebuild a single item without re-running the full pipeline
 - **Dry-Run Preview** - see what files would be generated before writing anything
@@ -41,7 +43,7 @@ A streamlined GUI tool to compile 3D model exports (GLB/GLTF) into fully functio
 ### Install Dependencies
 
 ```bash
-pip install pygltflib numpy Pillow
+pip install pygltflib numpy scipy Pillow
 ```
 
 For the Qt GUI (recommended):
@@ -50,7 +52,7 @@ For the Qt GUI (recommended):
 pip install PySide6
 ```
 
-> `pygltflib` and `numpy` are required by the mesh converter. `Pillow` is used for icon previews. `PySide6` is only needed for the Qt GUI.
+> `pygltflib`, `numpy`, and `scipy` are required by the mesh converter and RBF body refitter. `Pillow` is used for icon previews. `PySide6` is only needed for the Qt GUI.
 
 ### Which File to Run
 
@@ -218,6 +220,22 @@ For each material group detected in your GLB, you can toggle:
 The `template_meshes/` folder contains base `.mesh` files per clothing slot. The pipeline copies the template and replaces vertex/index data with your GLB geometry while preserving rig weights and bone mappings.
 
 > **Recommendation:** Use a full body player mesh as your template for proper rig weights. Extract `t0_000_pwa_base__full.mesh` (Female V) or `t0_000_pma_base__full.mesh` (Male V) from WolvenKit's Asset Browser.
+
+## Auto Body Refit (RBF)
+
+Instead of manually sculpting and exporting every body variant in Blender, you can export a single base GLB (such as `my_dress_wb.glb` or `my_dress_base.glb`) and let the pipeline generate the remaining checked body shapes automatically:
+
+1. Create a reference body folder containing clean naked body GLBs named by body token (e.g., `wb.glb`, `angel.glb`, `eve.glb`, `ebbprb.glb`, `ebbrb.glb`, `rb.glb`).
+2. In the **Body Types** panel (Qt GUI), enable **Auto-refit missing body variants (RBF)** and select your reference body folder.
+3. During compilation, `body_refit.py` fits a 3D Thin-Plate-Spline RBF displacement field between each `(source_body, target_body)` pair, deforms any missing target GLBs, and recomputes smooth normals while keeping UVs, bone weights, and `GarmentSupport` morph targets intact. Any hand-sculpted body GLBs already in your export folder are never overwritten.
+
+## Cloth and Dangle-Bone Physics
+
+For garments with secondary motion (skirts, dresses, coat tails, capes, straps, or ribbons), CPMP supports crash-safe REDengine dangle-bone physics via `cloth_physics.py`:
+
+1. Rig and weight-paint the moving cloth sections to a dangle armature (using a donor `.rig` and `.animgraph` exported from WolvenKit).
+2. In the **Item Manager** card (Qt GUI), enable **Enable Dangle-Bone Cloth Physics**, choose a simulation preset (`Skirt / Dress Flow`, `Coat Tail / Cape`, `Straps / Ribbons / Ruffles`, or `Custom Donor`), and point **Rig** and **AnimGraph** to either local files (`.rig` / `.rig.json`, `.animgraph` / `.animgraph.json`) or existing game depot paths (`base\...`). Local files placed inside the item's export folder are auto-detected if left blank.
+3. The pipeline stages any local physics files under `physics/`, applies the chosen damping/stiffness/drag preset to `.animgraph.json` dangle nodes, injects an `entAnimatedComponent` into the generated `.ent.json` files (keeping `components`, `compiledData.Data.Chunks`, and `CruidDict` synchronized), and binds the mesh component's skinning to it.
 
 ## Acknowledgments
 
