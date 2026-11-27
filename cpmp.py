@@ -1332,10 +1332,21 @@ class PipelineWorker:
                 # component — matching the reference mod (Hyst's Fishnet Tights) architecture.
                 # No &Lifted/&Flat/&FlatShoes/&HighHeels suffixes on component names.
                 STATE_MAP = {
-                    'lifted': {'mesh_stem': 'lifted', 'comp_suffix': ''},
-                    'flat':   {'mesh_stem': 'flat',   'comp_suffix': '_flat'},
-                    'heel':   {'mesh_stem': 'heel',   'comp_suffix': '_high'},
+                    'lifted': {'mesh_stem': 'lifted', 'mesh_ent_suffix': 'lifted', 'comp_suffix': ''},
+                    'flat':   {'mesh_stem': 'flat',   'mesh_ent_suffix': 'flat',   'comp_suffix': '_flat'},
+                    'heel':   {'mesh_stem': 'heel',   'mesh_ent_suffix': 'high',   'comp_suffix': '_high'},
                 }
+
+                # Proactive cleanup: remove any stale _heel_mesh.ent(.json) left over
+                # from earlier builds where 'heel' was written instead of 'high'.
+                for stale_name in (
+                    f"{mod_base}_{name}_heel_mesh.ent",
+                    f"{mod_base}_{name}_heel_mesh.ent.json",
+                ):
+                    stale_path = out_dir / stale_name
+                    if stale_path.exists():
+                        stale_path.unlink()
+                        self.log(f"  🗑  Removed stale heel mesh entity: {stale_name}", 'info')
 
                 for state_name, info in STATE_MAP.items():
                     if state_name not in active_foot_states:
@@ -1343,12 +1354,13 @@ class PipelineWorker:
 
                     state_ent = copy.deepcopy(tpl_mesh_ent)
                     mesh_stem = info['mesh_stem']
+                    mesh_ent_suffix = info['mesh_ent_suffix']
                     comp_suffix = info['comp_suffix']
                     mesh_depot = f"*{mod_base}\\{name}\\meshes\\{name}_{mesh_stem}_{{body}}.mesh"
                     comp_name = f"{garment_prefix}_{name}{comp_suffix}" if garment_prefix else f"{name}{comp_suffix}"
                     _patch_components(state_ent['Data']['RootChunk'], comp_name, mesh_depot)
 
-                    out_name = f"{mod_base}_{name}_{state_name}_mesh.ent.json"
+                    out_name = f"{mod_base}_{name}_{mesh_ent_suffix}_mesh.ent.json"
                     with open(out_dir / out_name, 'w') as f:
                         json.dump(state_ent, f, indent=2)
 
