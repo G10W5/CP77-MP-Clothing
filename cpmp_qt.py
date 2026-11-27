@@ -42,6 +42,7 @@ from cpmp import (
 from cr2w_mesh import get_glb_material_names
 from body_refit import discover_body_references
 from cloth_physics import CLOTH_PHYSICS_PRESETS, detect_glb_dangle_bones
+from viewport_3d import OutfitViewportWidget
 
 APP_ORG = "CPMP"
 APP_NAME = "CP77 Modding Pipeline"
@@ -137,6 +138,9 @@ class PipelineRunner(QObject):
 # Item Manager card - one per scanned clothing folder
 # ═══════════════════════════════════════════════════════════════════════
 class ItemCard(QGroupBox):
+    changed = Signal()
+    preview_requested = Signal(str)
+
     def __init__(self, item: dict, compile_single_cb):
         super().__init__(f"Active Folder: '{item['name']}'")
         self.setObjectName("itemCard")
@@ -148,6 +152,9 @@ class ItemCard(QGroupBox):
 
         top = QHBoxLayout()
         top.addStretch(1)
+        btn_preview = QPushButton("👁 Preview")
+        btn_preview.clicked.connect(lambda: self.preview_requested.emit(item['name']))
+        top.addWidget(btn_preview)
         btn_single = QPushButton("Compile This Item")
         btn_single.setProperty("cls", "compile")
         btn_single.clicked.connect(lambda: compile_single_cb(item['name']))
@@ -427,6 +434,15 @@ class ItemCard(QGroupBox):
         cloth_group.setLayout(cloth_form)
         form.addRow(cloth_group)
 
+        self.toggled.connect(lambda _: self.changed.emit())
+        self.foot_flat.toggled.connect(lambda _: self.changed.emit())
+        self.foot_lifted.toggled.connect(lambda _: self.changed.emit())
+        self.foot_heel.toggled.connect(lambda _: self.changed.emit())
+        self.has_foot_variants.toggled.connect(lambda _: self.changed.emit())
+        for ws in self.mat_settings_widgets.values():
+            ws['transparent_cb'].toggled.connect(lambda _: self.changed.emit())
+            ws['two_sided_cb'].toggled.connect(lambda _: self.changed.emit())
+
         root.addLayout(form)
 
     def _pick_physics_file(self, edit: QLineEdit, title: str, file_filter: str):
@@ -512,28 +528,33 @@ class CPMPMainWindow(QMainWindow):
         self.dock_body = self._make_dock("🧬 BODY TYPES", self._build_body_panel(), Qt.LeftDockWidgetArea, "dockBody")
         self.dock_cli = self._make_dock("🔧 WOLVENKIT CLI TOOLS", self._build_cli_panel(), Qt.LeftDockWidgetArea, "dockCli")
         self.dock_actions = self._make_dock("⚡ PIPELINE ORCHESTRATION", self._build_actions_panel(), Qt.LeftDockWidgetArea, "dockActions")
+
+        self.viewport_widget = OutfitViewportWidget(self)
+        self.dock_viewport = self._make_dock("🎬 3D OUTFIT PREVIEW", self.viewport_widget, Qt.RightDockWidgetArea, "dockViewport")
         self.dock_items = self._make_dock("👕 DYNAMIC EQUIPMENT-EX ITEM MANAGER", self._build_item_manager_panel(), Qt.RightDockWidgetArea, "dockItems")
         self.dock_console = self._make_dock("🖥 LIVE COMPILER PROCESS CONSOLE", self._build_console_panel(), Qt.RightDockWidgetArea, "dockConsole")
 
-        # Default layout: stack the left-column config panels on top of each
-        # other so they're ALL visible on first launch (no manual tab-clicking
-        # required) - closer to WolvenKit's default multi-panel layout. Users
-        # remain free to drag any panel into a tab group, float it, or move
-        # it elsewhere afterward; whatever they end up with gets saved.
         self.splitDockWidget(self.dock_project, self.dock_body, Qt.Vertical)
         self.splitDockWidget(self.dock_body, self.dock_cli, Qt.Vertical)
         self.splitDockWidget(self.dock_cli, self.dock_actions, Qt.Vertical)
 
-        self.splitDockWidget(self.dock_items, self.dock_console, Qt.Vertical)
-        self.resizeDocks([self.dock_project], [420], Qt.Horizontal)
+        # Studio right side: 3D Viewport top-center, Item Manager right, Console below Viewport
+        self.splitDockWidget(self.dock_viewport, self.dock_items, Qt.Horizontal)
+        self.splitDockWidget(self.dock_viewport, self.dock_console, Qt.Vertical)
+        self.resizeDocks([self.dock_project], [380], Qt.Horizontal)
+        self.resizeDocks([self.dock_viewport, self.dock_items], [620, 480], Qt.Horizontal)
+        self.resizeDocks([self.dock_viewport, self.dock_console], [580, 260], Qt.Vertical)
         self.resizeDocks(
             [self.dock_project, self.dock_body, self.dock_cli, self.dock_actions],
-            [260, 160, 140, 160], Qt.Vertical
+            [240, 210, 120, 190], Qt.Vertical
         )
 
     def _build_menu(self):
         view_menu = self.menuBar().addMenu("&View")
-        for dock in (self.dock_project, self.dock_body, self.dock_cli, self.dock_actions, self.dock_items, self.dock_console):
+        for dock in (
+            self.dock_project, self.dock_body, self.dock_cli, self.dock_actions,
+            self.dock_viewport, self.dock_items, self.dock_console,
+        ):
             view_menu.addAction(dock.toggleViewAction())
 
         window_menu = self.menuBar().addMenu("&Window")
@@ -574,6 +595,7 @@ class CPMPMainWindow(QMainWindow):
         self.e_author = self._labeled_row(form, "Author / Maker Name")
         self.e_display = self._labeled_row(form, "Inventory Catalog Prefix")
         self.e_colors = self._labeled_row(form, "Color Variants (comma-separated)")
+        self.e_colors.editingFinished.connect(self._sync_viewport)
         hint = QLabel("Per-item display name, description, rarity and icon handling\nare set in the Item Manager panel.")
         hint.setProperty("role", "dim")
         form.addRow(hint)
@@ -590,6 +612,7 @@ class CPMPMainWindow(QMainWindow):
             cb.setChecked(token in default_tokens)
             if token in BODY_TYPE_TOOLTIPS:
                 cb.setToolTip(BODY_TYPE_TOOLTIPS[token])
+            cb.toggled.connect(lambda _: self._sync_viewport())
             grid.addWidget(cb, i // 3, i % 3)
             self.body_type_checks[token] = cb
         layout.addLayout(grid)
@@ -611,6 +634,7 @@ class CPMPMainWindow(QMainWindow):
         self.e_body_ref_dir = QLineEdit()
         self.e_body_ref_dir.setPlaceholderText("Folder with body reference GLBs (wb.glb, angel.glb, ...)")
         self.e_body_ref_dir.textChanged.connect(self._update_body_ref_status)
+        self.e_body_ref_dir.textChanged.connect(lambda _: self._sync_viewport())
         ref_row.addWidget(self.e_body_ref_dir, 1)
         ref_btn = QPushButton("Browse")
         ref_btn.clicked.connect(lambda: self._browse(self.e_body_ref_dir, 'dir'))
@@ -686,6 +710,10 @@ class CPMPMainWindow(QMainWindow):
         self.btn_compile.clicked.connect(self._on_compile)
         layout.addWidget(self.btn_compile)
 
+        self.btn_copy_cet = QPushButton("📋  Copy CET Spawn Commands")
+        self.btn_copy_cet.clicked.connect(self._on_copy_cet_commands)
+        layout.addWidget(self.btn_copy_cet)
+
         layout.addStretch(1)
         return w
 
@@ -754,6 +782,7 @@ class CPMPMainWindow(QMainWindow):
         self.settings.setValue("geometry", self.saveGeometry())
         self.settings.setValue("windowState", self.saveState())
         self._save_fields()
+        self.viewport_widget.shutdown()
         super().closeEvent(event)
 
     # ── Logging ──────────────────────────────────────────────────────
@@ -920,19 +949,59 @@ class CPMPMainWindow(QMainWindow):
         if self._active_thread is not None:
             self._active_thread.quit()
 
-    # ── Item manager population ──────────────────────────────────────
+    # ── Item manager population & 3D studio sync ─────────────────────
+    def _sync_viewport(self):
+        if not hasattr(self, 'viewport_widget'):
+            return
+        fields = self._get_fields()
+        colors = [c.strip() for c in fields['colors'].split(',') if c.strip()]
+        body_tokens = [t for t, cb in self.body_type_checks.items() if cb.isChecked()]
+        items = [card.to_active_item() for card in self.item_cards]
+        self.viewport_widget.set_context(items, colors, body_tokens, fields['body_ref_dir'])
+
+    def _on_preview_item(self, item_name: str):
+        self._sync_viewport()
+        self.viewport_widget.solo_item(item_name)
+        self.dock_viewport.show()
+        self.dock_viewport.raise_()
+
+    def _on_copy_cet_commands(self):
+        fields = self._get_fields()
+        mod_base = (fields['mod_base'] or '').strip().lower()
+        colors = [c.strip().lower() for c in fields['colors'].split(',') if c.strip()]
+        if not mod_base:
+            self._log("Enter a Mod Base ID first to generate CET spawn commands.", 'warn')
+            return
+        items = [card.to_active_item() for card in self.item_cards if card.isChecked()]
+        if not items:
+            items = [it for it in self.scanned_items if it.get('enabled', True)]
+        if not items:
+            self._log("No enabled items to generate CET spawn commands for.", 'warn')
+            return
+        lines = []
+        for it in items:
+            item_colors = [c for c in colors if c in it.get('found_variants', colors)] or colors or ['default']
+            for col in item_colors:
+                lines.append(f'Game.AddToInventory("Items.{mod_base}_{it["name"]}_{col}", 1)')
+        QApplication.clipboard().setText('\n'.join(lines))
+        self._log(f"Copied {len(lines)} CET spawn command(s) to clipboard.", 'ok')
+
     def _populate_item_manager(self):
         self._clear_item_layout()
         if not self.scanned_items:
             self._show_item_placeholder()
+            self._sync_viewport()
             return
         note = QLabel("Verify your scanned clothing folders and override assignments below:")
         note.setStyleSheet("color:#00d4ff; font-weight:bold;")
         self.item_layout.insertWidget(self.item_layout.count() - 1, note)
         for item in self.scanned_items:
             card = ItemCard(item, self._on_compile_single)
+            card.changed.connect(self._sync_viewport)
+            card.preview_requested.connect(self._on_preview_item)
             self.item_cards.append(card)
             self.item_layout.insertWidget(self.item_layout.count() - 1, card)
+        self._sync_viewport()
 
     # ── Actions ──────────────────────────────────────────────────────
     def _on_scan(self):

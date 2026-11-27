@@ -25,6 +25,7 @@ A streamlined GUI tool to compile 3D model exports (GLB/GLTF) into fully functio
 - **Body-Type Variants** - per-body meshes for ebb, eve, angel, rb, wb, etc.
 - **Auto Body Refit (RBF)** - automatically deform a base GLB (e.g., `wb`) to missing body shapes from reference body GLBs
 - **Cloth / Dangle-Bone Physics** - inject `entAnimatedComponent` with `.rig` + `.animgraph` presets for flowing skirts, coats, straps, and ribbons
+- **3D Outfit Preview Viewport** - interactive Three.js PBR viewport in the Qt GUI with live color swatches, body/foot switching, RBF refit preview, and dangle-bone overlay
 - **Progress Bar & Cancel** - real-time progress tracking with cancel support
 - **Per-Item Compile** - rebuild a single item without re-running the full pipeline
 - **Dry-Run Preview** - see what files would be generated before writing anything
@@ -236,6 +237,15 @@ For garments with secondary motion (skirts, dresses, coat tails, capes, straps, 
 1. Rig and weight-paint the moving cloth sections to a dangle armature (using a donor `.rig` and `.animgraph` exported from WolvenKit).
 2. In the **Item Manager** card (Qt GUI), enable **Enable Dangle-Bone Cloth Physics**, choose a simulation preset (`Skirt / Dress Flow`, `Coat Tail / Cape`, `Straps / Ribbons / Ruffles`, or `Custom Donor`), and point **Rig** and **AnimGraph** to either local files (`.rig` / `.rig.json`, `.animgraph` / `.animgraph.json`) or existing game depot paths (`base\...`). Local files placed inside the item's export folder are auto-detected if left blank.
 3. The pipeline stages any local physics files under `physics/`, applies the chosen damping/stiffness/drag preset to `.animgraph.json` dangle nodes, injects an `entAnimatedComponent` into the generated `.ent.json` files (keeping `components`, `compiledData.Data.Chunks`, and `CruidDict` synchronized), and binds the mesh component's skinning to it.
+
+## 3D Outfit Studio Preview
+
+The Qt GUI (`cpmp_qt.py`) includes a dockable **3D Outfit Preview** panel powered by `viewport_3d.py` (Three.js inside `QtWebEngine`):
+
+- **Layered Outfit Preview & Solo Mode** - inspects all enabled clothing items together, or click **Preview** on any item card to solo that piece.
+- **Color & Material Updates** - click color swatches to swap `_color_{variant}` textures live, and toggle **Transparent** / **2-sided** per material to preview alpha cutouts and double-sided rendering immediately.
+- **Body, Foot-State & Refit Inspection** - switch body variants (`wb`, `angel`, `eve`, etc.) and foot states (`lifted`, `flat`, `heel`), overlay your reference naked body mesh (`Show Body`), or click **Preview RBF Refit** to preview deformed geometry before compiling.
+- **Studio Controls** - camera presets (`Front`, `Back`, `Side`, `Reset`), `Wireframe`, `Dangle Bones` highlight overlay, `Neon` rim lighting, auto-spin, and a one-click **Copy CET Spawn Commands** button in Pipeline Orchestration.
 
 ## Acknowledgments
 
